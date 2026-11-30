@@ -9,7 +9,7 @@
 //
 // 用法：node .github/verify.mjs [--verbose]
 
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { join, dirname, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
@@ -98,11 +98,33 @@ const SCAN_SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__'])
 
 function trackedFiles() {
   try {
-    const out = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
+    const out = execFileSync('git', ['ls-files'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'], // 解压包里 git 会报 fatal，别吓人
+    })
     return out.split('\n').filter(Boolean)
   } catch {
-    return [] // 不在 git 仓库里（比如解压后的 tarball），退回全量扫
+    return [] // 不在 git 仓库里（比如解压后的 tarball）
   }
+}
+
+// 解压包没有 .git，退回递归遍历。不这么做的话凭据扫描会被整段跳过，
+// 等于「下下来的包自检永远是绿的」—— 那次实测就是这么漏掉的。
+function walkFiles(dir = ROOT, prefix = '', acc = []) {
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return acc
+  }
+  for (const e of entries) {
+    if (SCAN_SKIP_DIRS.has(e.name)) continue
+    const rel = prefix ? `${prefix}/${e.name}` : e.name
+    if (e.isDirectory()) walkFiles(join(dir, e.name), rel, acc)
+    else if (e.isFile()) acc.push(rel)
+  }
+  return acc
 }
 
 const SECRET_RULES = [
@@ -121,8 +143,10 @@ const SECRET_RULES = [
   { re: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, what: '私钥' },
 ]
 
-const files = trackedFiles()
-const scanTargets = files.length > 0 ? files : null
+const tracked = trackedFiles()
+const inGit = tracked.length > 0
+// 在 git 里就用追踪列表；解压包没有 .git，退回遍历磁盘
+const files = inGit ? tracked : walkFiles()
 
 function shouldScan(rel) {
   if (SCAN_SKIP_DIRS.has(rel.split('/')[0])) return false
@@ -136,7 +160,7 @@ const ALLOW = [/secrets\.example\.json$/]
 
 let scanned = 0
 const hits = []
-for (const rel of scanTargets || []) {
+for (const rel of files) {
   if (!shouldScan(rel)) continue
   if (ALLOW.some((re) => re.test(rel))) continue
   let text
@@ -165,7 +189,7 @@ if (hits.length === 0) {
 
 // ───────────────── 3. secrets.json 不能进版本库 ─────────────────
 
-if (files.length > 0) {
+{
   const leaked = files.filter((f) => /(^|\/)secrets\.json$/.test(f) || /(^|\/)\.env$/.test(f))
   if (leaked.length > 0) fail(`这些文件被追踪进版本库了：${leaked.join(', ')}`)
   else ok('secrets.json / .env 未被追踪')

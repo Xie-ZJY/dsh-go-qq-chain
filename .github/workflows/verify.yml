@@ -77,9 +77,13 @@ jobs:
       - name: 打包
         run: |
           set -e
-          NAME=dsh-go-qq-chain-${{ github.sha }}
+          # 目录名和资产名都固定，配合 overwrite_files 让 release 里始终只有这 3 个包，
+          # 不会因为每次 commit 换 sha 而无限堆积。
+          NAME=dsh-go-qq-chain
           mkdir -p "dist/$NAME"
-          cp -r plugin scripts android examples docs README.md LICENSE "dist/$NAME/"
+          # .github 也带上：解压后能直接 node .github/verify.mjs 自检
+          cp -r plugin scripts android examples docs .github README.md LICENSE "dist/$NAME/"
+          printf 'commit %s\nbuilt   %s\n' "${{ github.sha }}" "$(date -u +%FT%TZ)" > "dist/$NAME/BUILD.txt"
           cd dist
           zip -qr "$NAME.zip" "$NAME"
           tar czf "$NAME.tar.gz" "$NAME"
@@ -93,7 +97,7 @@ jobs:
           tag_name: latest
           name: 最新构建
           body: |
-            由 commit ${{ github.sha }} 自动打包。
+            由 commit ${{ github.sha }} 自动打包。每次覆盖同名资产，始终只有 3 个包。
 
             - `dsh-go-qq-chain-*.zip` / `.tar.gz` — 整套（插件 + 脚本 + 文档）
             - `plugin-only.zip` — 只要插件目录
@@ -104,6 +108,8 @@ jobs:
             dist/*.tar.gz
           make_latest: true
           prerelease: false
+          # 同名资产直接覆盖，避免旧的 sha 包无限堆积
+          overwrite_files: true
 
   # 可选的插件结构检查。需要 dsh-go 的检查器，机器上没有就跳过，
   # 不让它变成红叉 —— 真正的门禁是上面那个 verify。
