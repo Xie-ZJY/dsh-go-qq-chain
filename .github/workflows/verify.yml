@@ -61,8 +61,9 @@ jobs:
           fi
           echo "OK：没有 secrets.json"
 
-  # 每次 main 验证通过后打一个可分发的包，挂在滚动 release「latest」上。
-  # 朋友不用 git clone，直接下 zip 解压就能用。
+  # main 验证通过后，把「GitHub 给不了的东西」挂到滚动 release「latest」。
+  # 注意：整包不用自己打 —— 每个 release 页脚 GitHub 都会自动附
+  # 「Source code (zip)」「Source code (tar.gz)」，内容和仓库一致。
   release:
     needs: verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -74,22 +75,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 打包
+      - name: 只打 GitHub 不提供的部分
         run: |
           set -e
-          # 目录名和资产名都固定，配合 overwrite_files 让 release 里始终只有这 3 个包，
-          # 不会因为每次 commit 换 sha 而无限堆积。
-          NAME=dsh-go-qq-chain
-          mkdir -p "dist/$NAME"
-          # .github 也带上：解压后能直接 node .github/verify.mjs 自检
-          cp -r plugin scripts android examples docs .github README.md LICENSE "dist/$NAME/"
-          printf 'commit %s\nbuilt   %s\n' "${{ github.sha }}" "$(date -u +%FT%TZ)" > "dist/$NAME/BUILD.txt"
-          cd dist
-          zip -qr "$NAME.zip" "$NAME"
-          tar czf "$NAME.tar.gz" "$NAME"
-          # 顺带出一个只要插件、不要脚本的轻包
-          cd "$NAME" && zip -qr ../plugin-only.zip plugin && cd ..
-          ls -lh *.zip *.tar.gz
+          mkdir -p dist
+          # ① 只要插件的小包（约 10KB）。zip 内保留 plugin/ 这一层，
+          #    解压后直接 cp -r plugin ~/.dsh/dsh-go/plugins/local-qq-chain
+          zip -qr dist/plugin-only.zip plugin
+          # ② 构建标记，记录这次包对应哪个 commit
+          printf 'commit %s\nbuilt  %s\n' "${{ github.sha }}" "$(date -u +%FT%TZ)" > dist/BUILD.txt
+          ls -lh dist/
 
       - name: 覆盖 release「latest」
         uses: softprops/action-gh-release@v2
@@ -97,18 +92,20 @@ jobs:
           tag_name: latest
           name: 最新构建
           body: |
-            由 commit ${{ github.sha }} 自动打包。每次覆盖同名资产，始终只有 3 个包。
+            由 commit ${{ github.sha }} 自动打包。
 
-            - `dsh-go-qq-chain-*.zip` / `.tar.gz` — 整套（插件 + 脚本 + 文档）
-            - `plugin-only.zip` — 只要插件目录
+            | 文件 | 是什么 |
+            |---|---|
+            | `Source code (zip / tar.gz)` | GitHub 自动附的整包，含全部源码——一般下这个 |
+            | `plugin-only.zip` | 只要插件目录（约 10KB），脚本你已经有的话用它 |
+            | `BUILD.txt` | 这次包对应的 commit 与构建时间 |
 
             安装方法见 README。源码不含任何账号密码，凭据自备。
           files: |
-            dist/*.zip
-            dist/*.tar.gz
+            dist/plugin-only.zip
+            dist/BUILD.txt
           make_latest: true
           prerelease: false
-          # 同名资产直接覆盖，避免旧的 sha 包无限堆积
           overwrite_files: true
 
   # 可选的插件结构检查。需要 dsh-go 的检查器，机器上没有就跳过，

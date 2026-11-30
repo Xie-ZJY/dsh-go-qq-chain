@@ -2,7 +2,9 @@
 
 在 [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) 手机 App 里起停 QQ 通道的原生面板。点「启动」，QQ 在后台以有头窗口运行，SnowLuma 注入后开 OneBot，AI 就能收发 QQ 消息。
 
-**下载**：[最新构建](https://github.com/Xie-ZJY/dsh-go-qq-chain/releases/latest)（不用 clone）
+**下载**：[最新构建](https://github.com/Xie-ZJY/dsh-go-qq-chain/releases/latest)
+
+那边的 `Source code (zip)` 是 GitHub 自动打的整包，直接用。仓库另外附一个 `plugin-only.zip`（约 10KB），只要你已经有脚本、只想要插件时用它。
 
 ## 需要什么
 
@@ -65,7 +67,7 @@ dsh plugin --profile web add ~/.dsh/dsh-go/plugins/local-qq-chain
 
 ## 自动检查
 
-每次推送跑 [verify.yml](.github/workflows/verify.yml)：清单一致性、凭据/手机号/私钥扫描、`secrets.json` 误提交、插件可加载、shell 与 Python 语法。过了才打 release。
+每次推送跑 [verify.yml](.github/workflows/verify.yml)：清单一致性、凭据/手机号/私钥扫描、`secrets.json` 误提交、插件可加载、shell 与 Python 语法。
 
 本地跑同一个脚本：
 
