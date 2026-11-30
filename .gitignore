@@ -1,0 +1,9 @@
+node_modules/
+logs/
+*.log
+secrets.json
+/tmp/
+*.png
+.DS_Store
+__pycache__/
+*.pyc

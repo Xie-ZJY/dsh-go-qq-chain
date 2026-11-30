@@ -1,0 +1,70 @@
+{
+  "name": "local-qq-chain",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.3.0-0"
+  },
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "QQ 通道",
+      "en": "QQ chain"
+    },
+    "icon": "qq",
+    "wants": [],
+    "contributes": {
+      "composer.actions": [
+        {
+          "id": "chain-panel",
+          "label": {
+            "zh": "QQ",
+            "en": "QQ"
+          },
+          "icon": "qq",
+          "effect": {
+            "type": "open",
+            "page": "panel:qq-status"
+          }
+        }
+      ],
+      "panels": [
+        {
+          "id": "qq-status",
+          "title": "QQ 通道",
+          "icon": "qq",
+          "placement": [
+            "session.tab",
+            "features",
+            "chat.panel"
+          ]
+        },
+        {
+          "id": "qq-qr",
+          "title": "登录二维码",
+          "icon": "qr",
+          "placement": [
+            "session.tab",
+            "features"
+          ]
+        },
+        {
+          "id": "qq-log",
+          "title": "通道日志",
+          "icon": "document",
+          "placement": [
+            "session.tab",
+            "features"
+          ]
+        }
+      ]
+    }
+  }
+}
