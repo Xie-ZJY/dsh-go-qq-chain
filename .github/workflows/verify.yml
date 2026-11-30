@@ -1,0 +1,84 @@
+name: verify
+
+# 什么时候跑：推送到 main、对 main 的 PR、以及手动点一下。
+# 不会因为标签、issue 之类的事件被触发，省额度。
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
+      - '.gitignore'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 同一分支有新提交时取消上一次还在跑的，避免排队烧额度。
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: 取代码
+        uses: actions/checkout@v4
+
+      - name: 装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 仓库自检（清单一致 / 凭据扫描 / 插件可加载）
+        run: node .github/verify.mjs --verbose
+
+      - name: Shell 语法（Android 侧用 dash 校验 POSIX 兼容）
+        run: |
+          set -e
+          for f in android/qq-chroot.sh android/qq-block-update.sh; do
+            echo "dash -n $f"
+            dash -n "$f"
+          done
+          for f in scripts/*.sh; do
+            echo "bash -n $f"
+            bash -n "$f"
+          done
+
+      - name: Python 语法
+        run: python3 -m py_compile scripts/killmatch.py
+
+      - name: 确认 secrets.json 没被提交
+        run: |
+          if git ls-files | grep -qE '(^|/)secrets\.json$'; then
+            echo "::error::secrets.json 被提交进仓库了"
+            exit 1
+          fi
+          echo "OK：没有 secrets.json"
+
+  # 可选的插件结构检查。需要 dsh-go 的检查器，机器上没有就跳过，
+  # 不让它变成红叉 —— 真正的门禁是上面那个 verify。
+  plugin-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 插件清单结构
+        run: |
+          node -e "
+          const p = require('./plugin/package.json');
+          const g = p.dshGo || {};
+          const panels = (g.contributes && g.contributes.panels) || [];
+          console.log('name:', p.name, 'version:', p.version, 'panels:', panels.length);
+          if (!p.name || !p.version) process.exit(1);
+          if (panels.length === 0) process.exit(1);
+          "

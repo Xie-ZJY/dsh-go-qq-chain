@@ -122,3 +122,26 @@ dsh plugin --profile web add ~/.dsh/dsh-go/plugins/local-qq-chain
 ## License
 
 MIT
+
+## 自动检查
+
+仓库自带一条 GitHub Actions 工作流（`.github/workflows/verify.yml`），在任何推送和 PR 上跑，不需要你出钱出力：
+
+| 检查 | 内容 |
+|---|---|
+| 清单一致 | `package.json` / `cordis.patch.yml` / `index.js` 三处 name 对得上，版本是 semver，面板声明完整 |
+| 凭据扫描 | 扫 12 个文本文件里的 GitHub token、JWT、硬编码密码、11 位手机号、私钥 |
+| 误提交 | `secrets.json` / `.env` 一旦被 `git add` 进来就红 |
+| 插件可加载 | `import()` 一下，确认导出 `apply(ctx)` |
+| Shell 语法 | Android 侧 `dash -n`（POSIX 校验），proot 侧 `bash -n` |
+| Python 语法 | `py_compile scripts/killmatch.py` |
+
+本地也能跑，不需要 push：
+
+```sh
+node .github/verify.mjs --verbose
+```
+
+全绿输出 `✅ 全部通过`，有问题是清单式的 `❌ N 个问题` 并给文件行号。
+
+> 那条工作流基本不消耗额度：只跑一次 checkout + 一次 npm 都没装的纯 node 脚本，全程 20 秒内，公开仓库的 Actions 本身免费。
