@@ -13,26 +13,34 @@ set -u
 
 # 找到 dsh-go 的 proot rootfs。换手机 / 换 userId / 改包名后这里不能写死。
 # 顺序：① 环境变量 DSH_ROOTFS ② /proc/mounts 里带 /rootfs 的挂载点
-#       ③ 用 pm path 反推包名目录 ④ 都不行就报错退出（绝不猜）。
+#       ③ /data/user/0/*/files/runtime/rootfs 通配 ④ pm 反推包名
+#       ⑤ 都不行就报错退出（绝不猜）。
 find_rootfs() {
-  [ -n "${DSH_ROOTFS:-}" ] && { echo "$DSH_ROOTFS"; return 0; }
+  # ① 显式指定
+  [ -n "${DSH_ROOTFS:-}" ] && [ -d "${DSH_ROOTFS}" ] && { echo "$DSH_ROOTFS"; return 0; }
+  # ② 已挂载的 rootfs（proot 运行时会出现）
   hit=$(grep -oE '/[^ ]*/files/runtime/rootfs' /proc/mounts 2>/dev/null | sort -u | head -1)
-  [ -n "$hit" ] && { echo "$hit"; return 0; }
-  pkgdir=$(pm path io.github.ccch1mneyyy.dsh_app 2>/dev/null | head -1 | sed 's|^package:||' | sed 's|/base.apk$||')
-  if [ -n "$pkgdir" ]; then
-    cand=$(dirname "$pkgdir")/files/runtime/rootfs
-    [ -d "$cand" ] && { echo "$cand"; return 0; }
-  fi
+  [ -n "$hit" ] && [ -d "$hit" ] && { echo "$hit"; return 0; }
+  # ③ 直接按 Android 的包数据目录 glob —— 不需要知道包名，最稳
+  hit=$(ls -d /data/user/0/*/files/runtime/rootfs 2>/dev/null | head -1)
+  [ -n "$hit" ] && [ -d "$hit" ] && { echo "$hit"; return 0; }
+  # ④ 用 pm 反推包名再拼（pm path 给的是 /data/app/.../base.apk，
+  #    包名在 `pm list packages -f` 的 `=` 号右边）
+  pkg=$(pm list packages -f 2>/dev/null | grep '=io\.github\..*dsh_app$' | head -1 | sed 's/.*=//')
+  [ -z "$pkg" ] && pkg=io.github.ccch1mneyyy.dsh_app
+  cand=/data/user/0/$pkg/files/runtime/rootfs
+  [ -d "$cand" ] && { echo "$cand"; return 0; }
   return 1
 }
 
 R=$(find_rootfs) || {
-  echo "[qq-chroot] 找不到 dsh-go 的 proot rootfs，请设 DSH_ROOTFS=/path/to/rootfs" >&2
+  echo "[qq-chroot] 找不到 dsh-go 的 proot rootfs。请 export DSH_ROOTFS=/path/to/rootfs 后重试" >&2
   exit 1
 }
 Q=${QQROOT:-/data/local/tmp/qqroot}
-LOG=$R/root/qqbot/logs/qq.log
-mkdir -p "$R/root/qqbot/logs"
+QQBOT_DIR=${QQBOT_DIR:-/root/qqbot}
+LOG=$R$QQBOT_DIR/logs/qq.log
+mkdir -p "$R$QQBOT_DIR/logs"
 
 say() { echo "[$(date +%H:%M:%S)] $*" >>"$LOG"; }
 
