@@ -12,20 +12,12 @@
 set -u
 
 # 找到 dsh-go 的 proot rootfs。换手机 / 换 userId / 改包名后这里不能写死。
-# 顺序：① 环境变量 DSH_ROOTFS ② /proc/mounts 里带 /rootfs 的挂载点
-#       ③ /data/user/0/*/files/runtime/rootfs 通配 ④ pm 反推包名
-#       ⑤ 都不行就报错退出（绝不猜）。
 find_rootfs() {
-  # ① 显式指定
   [ -n "${DSH_ROOTFS:-}" ] && [ -d "${DSH_ROOTFS}" ] && { echo "$DSH_ROOTFS"; return 0; }
-  # ② 已挂载的 rootfs（proot 运行时会出现）
   hit=$(grep -oE '/[^ ]*/files/runtime/rootfs' /proc/mounts 2>/dev/null | sort -u | head -1)
   [ -n "$hit" ] && [ -d "$hit" ] && { echo "$hit"; return 0; }
-  # ③ 直接按 Android 的包数据目录 glob —— 不需要知道包名，最稳
   hit=$(ls -d /data/user/0/*/files/runtime/rootfs 2>/dev/null | head -1)
   [ -n "$hit" ] && [ -d "$hit" ] && { echo "$hit"; return 0; }
-  # ④ 用 pm 反推包名再拼（pm path 给的是 /data/app/.../base.apk，
-  #    包名在 `pm list packages -f` 的 `=` 号右边）
   pkg=$(pm list packages -f 2>/dev/null | grep '=io\.github\..*dsh_app$' | head -1 | sed 's/.*=//')
   [ -z "$pkg" ] && pkg=io.github.ccch1mneyyy.dsh_app
   cand=/data/user/0/$pkg/files/runtime/rootfs
@@ -46,10 +38,8 @@ say() { echo "[$(date +%H:%M:%S)] $*" >>"$LOG"; }
 
 # ---- 1) 停旧进程（只杀进程，不动文件）----
 # 坑：不能按 cmdline 匹配 —— 调用者的 shell 命令行里也含同样字符串，
-# 会把自己和父 shell 一起杀掉（SIGKILL）。改用 exe 软链判定 + 跳过自身与父链。
-#
-# 性能：这台机器有 900+ 进程，逐个 readlink+tr 要 3 秒以上。
-# 先用 grep 粗筛 cmdline（一次 grep 比分叉两次快得多），命中才深查。
+# 会把自己和父 shell 一起杀掉（SIGKILL）。改用 /proc/<pid>/exe 判定 + 跳过自身与父链。
+# 先 grep 粗筛 cmdline，命中后才深查（900+ 进程时快很多）。
 kill_stale() {
   ME=$$
   PP=$(awk '{print $4}' /proc/$$/stat 2>/dev/null)
@@ -59,7 +49,12 @@ kill_stale() {
     [ "$p" = "$PP" ] && continue
     cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
     case "$cmd" in
-      *"bash -c"*|*"grep -l"*) continue ;;
+      *"bash -c"*|*"sh -c"*|*"grep -l"*|*"qq-chroot.sh"*|*"rsu"*) continue ;;
+    esac
+    exe=$(readlink "/proc/$p/exe" 2>/dev/null)
+    case "$exe" in
+      *snowluma*|*node*|*/opt/QQ/qq) ;;
+      *) continue ;;
     esac
     kill -9 "$p" 2>/dev/null
   done
@@ -70,12 +65,10 @@ kill_stale
 for m in $(grep " $Q" /proc/mounts 2>/dev/null | awk '{print $2}' | sort -r); do
   umount -l "$m" 2>/dev/null
 done
-rm -rf "$Q"
+rm -rf "$Q" 2>/dev/null
 
 # ---- 3) 建骨架 ----
-# 注意：Android 的 sh 是 toybox，不支持 {a,b,c} 花括号展开，
-# 否则只会建出一个名叫 "{proc,sys,...}" 的怪目录，/proc 挂不上，
-# SnowLuma 会报 cannot enumerate /proc。必须逐个 mkdir。
+# Android 的 sh 是 toybox，不支持 {a,b,c} 花括号展开，必须逐个 mkdir。
 for d in proc sys dev dev/shm tmp root opt usr lib lib64 bin sbin etc var run home; do
   mkdir -p "$Q/$d"
 done
@@ -92,7 +85,10 @@ mount -t tmpfs tmpfs "$Q/dev/shm" 2>/dev/null
 say "qqroot 挂载数=$(grep -c " $Q" /proc/mounts 2>/dev/null || echo 0)"
 
 # ---- 5) 把内部脚本拷进 chroot（挂载建好之后才能拷）----
-cp "${QQ_ANDROID_DIR:-/sdcard/Download/DSH-Go}/qq-inner.sh" "$Q/qq-inner.sh"
+cp "${QQ_ANDROID_DIR:-/sdcard/Download/DSH-Go}/qq-inner.sh" "$Q/qq-inner.sh" 2>/dev/null || {
+  say "找不到 qq-inner.sh"
+  exit 1
+}
 chmod 755 "$Q/qq-inner.sh"
 
 # ---- 6) chroot 进去执行 ----

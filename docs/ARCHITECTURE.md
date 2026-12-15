@@ -22,7 +22,7 @@ chroot 里是 uid 0 的进程，proot 里是 uid 10368。跨 uid 读 `/proc/<pid
 {"at": 1700000000, "pids": "1234,1235", "uin": "10001", "hooked": 1, "online": 1}
 ```
 
-插件里 `heartbeat()` 判断 `at` 是否超过 `HEARTBEAT_STALE_SEC`（40 秒），超了当已停。
+插件里 `heartbeat()` 判断 `at` 是否超过 `STATE_STALE_MS`（40 秒），超了当已停。
 
 **推论**：任何想加状态项的人都得让 `qq-inner.sh` 顺手写进去，插件侧是读不到别的东西的。
 
@@ -35,13 +35,13 @@ chroot 里是 uid 0 的进程，proot 里是 uid 10368。跨 uid 读 `/proc/<pid
 1. 跳过自身和整条父链（`ancestors()`）；
 2. 跳过任何 `bash/sh -c "..."` 形态的进程（`is_shell_wrapper()`）。
 
-同样的道理，`qq-chroot.sh` 里的 `kill_stale()` 先 `grep -l -E 'snowluma|/opt/QQ/qq' /proc/*/cmdline` 粗筛（942 个进程实测 39ms），命中后再逐个 `readlink` 细查 —— 每个进程一次 `readlink` 就是一次 fork，全量扫要 1~3 秒。
+同样的道理，`qq-chroot.sh` 里的 `kill_stale()` 先 `grep -l -E 'snowluma|/opt/QQ/qq' /proc/*/cmdline` 粗筛（942 个进程实测 39ms），命中后再逐个 `readlink` 细查。
 
 ## 4. Xvfb 僵尸锁
 
 Xvfb 异常退出会留下 `/tmp/.X99-lock` 和 `/tmp/.X11-unix/X99`。新实例看到锁直接拒绝启动，QQ 随后报 `Missing X server` 秒退。
 
-`start-qq.sh` 的做法：读锁文件里的 PID，`/proc/$pid` 不存在就删锁。**不能**用 `pgrep -f "Xvfb :99"` 判断是否在跑 —— 它同样会匹配到 `bash -c` 里那段命令行本身，导致误判「已在运行」而根本不启动。
+`start-qq.sh` 的做法：读锁文件里的 PID，`/proc/$pid` 不存在就删锁。**不能**用 `pgrep -f "Xvfb :99"` 判断是否在跑 —— 它同样会匹配到 `bash -c` 里那段命令行本身。
 
 ## 5. 为什么 16 位色深 + 800x600
 
@@ -86,7 +86,7 @@ QQ 的 hotUpdate 从 `qqpatch.gtimg.cn` 拉新版本包。三种拦法只有一�
 |---|---|
 | 设置里关「自动安装」 | 只管装，不管下 |
 | `onErrorVersions` | 只认死一个版本号，出新版照样下 |
-| hosts 屏蔽 | 无效，QQ 用自己的 DNS（日志里 `dnsDefaultOrder:verbatim`）直连 IP |
+| hosts 屏蔽 | 无效，QQ 用自己的 DNS 直连 IP |
 | **iptables 拦出口 IP** | 有效，但腾讯换 CDN 就失效 |
 
 ## 12. 挂载铁律
@@ -104,13 +104,26 @@ QQ 的 hotUpdate 从 `qqpatch.gtimg.cn` 拉新版本包。三种拦法只有一�
 | `handlerTimeoutMs` | 3000 | 长活儿走 `{ pending: {label, timeoutMs}, result }` —— result 与 pending **同级** |
 | `firstDataWaitMs` | 1000 | 慢操作先 emit 占位，后台完成再 emit 第二次 |
 | `pendingMaxMs` | 60000 | 启动/重启这类操作别设超过它 |
-| `viewBytes` | 32768 | 日志行截断到 60 字 |
+| `viewBytes` | 32768 | 日志行截断到 110 字 |
 | `viewNodes` | 120 | 面板结构保持扁平 |
 
-`{ refresh: true }` 只重取视图不重取数据，真正刷新靠定时 emit（面板开着每 5 秒）+ patch。
+`{ refresh: true }` 只重取视图不重取数据，真正刷新靠定时 emit（面板开着每 4 秒）+ patch。
 
 ## 14. 凭据
 
 源码里不含任何账号密码。凭据读 `/root/qqbot/secrets.json`（可用 `QQ_CHAIN_SECRETS` 改路径），优先级：文件 → 环境变量 → 空。
 
 读不到一律**降级不抛异常** —— 抛了会让动作处理器超时判违规。
+
+SnowLuma 2.4.2 的 WebUI 登录只需要 `{password}`（不是用户名+密码）；登录后带 `Authorization: Bearer <token>` 或 `x-snowluma-token` 调 API。首次启动会生成随机初始口令并要求先改密（`mustChangePassword` 时其它 API 返回 403）。
+
+## 15. 启动/停止为什么改成“尽快返回 + 轮询”
+
+旧版 `start-qq.sh` 在脚本里等 OneBot 端口最多 120 秒，但插件 `pending` 上限是 60 秒，超时后 App 判违规而脚本还在跑；`stop-qq.sh` 里先按 cmdline 杀再 `rsu` 杀，`rsu` 不可用时会假装成功。
+
+现在：
+
+- `start-qq.sh` 只拉起 Xvfb / chroot，**不等待**登录与端口，几秒内返回；就绪与否由插件轮询心跳和端口判断。
+- 插件 `start()` 等心跳出现（最多 20 秒），`stop()` 在心跳缺失时也会执行 `stop-qq.sh` 清残留。
+- `stop-qq.sh` 先在 chroot 内按 `rsu` 清理 SnowLuma/QQ（先 SIGTERM 再 SIGKILL），再卸挂载、关 VNC/Xvfb、删心跳；最后检查 chroot 残留数并以退出码反馈。
+- 控制器把 `pending` 的整体时限控制在 55 秒内，重启拆成「停 18 秒 + 起 32 秒」，不再出现“脚本还在跑但 App 已超时”。

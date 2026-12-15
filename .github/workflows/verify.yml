@@ -38,10 +38,13 @@ jobs:
       - name: 仓库自检（清单一致 / 凭据扫描 / 插件可加载）
         run: node .github/verify.mjs --verbose
 
+      - name: 单元测试（离线假环境，不碰手机）
+        run: node --test test/*.test.js
+
       - name: Shell 语法（Android 侧用 dash 校验 POSIX 兼容）
         run: |
           set -e
-          for f in android/qq-chroot.sh android/qq-block-update.sh; do
+          for f in android/qq-chroot.sh android/qq-block-update.sh android/qq-inner.sh; do
             echo "dash -n $f"
             dash -n "$f"
           done

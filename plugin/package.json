@@ -1,6 +1,6 @@
 {
   "name": "local-qq-chain",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
@@ -10,7 +10,7 @@
     }
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.2 <0.3.0-0"
+    "dsh": ">=0.2.1-rc.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0"
   },
   "dshGo": {
     "v": 1,
@@ -33,6 +33,13 @@
             "type": "open",
             "page": "panel:qq-status"
           }
+        }
+      ],
+      "composer.strip": [
+        {
+          "id": "qq-strip",
+          "icon": "qq",
+          "panel": "qq-status"
         }
       ],
       "panels": [

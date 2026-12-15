@@ -1,16 +1,15 @@
 #!/bin/sh
 # qq-inner.sh —— 在 chroot 内起 QQ + SnowLuma，等登录，然后隐藏窗口
 #
-# 关键设计（踩过坑）：
-#   1) QQ 与 SnowLuma **并行**拉起 —— SnowLuma 自己轮询 /proc 发现新 QQ 进程，
-#      不需要「等 QQ 装载完模块再起 SL」这个串行前置，并行能省 2~3 秒。
-#   2) 登录靠 QQ 自带的「启动时自动登录」（设置 → 登录设置 → 打开），
-#      **不用 xdotool 模拟点击** —— 并行启动时 SL 先就绪、QQ 后起来自动登录，
-#      登录事件不会错过。好处：全程不用 map 窗口、脚本里没有明文密码。
+# 关键设计：
+#   1) QQ 与 SnowLuma 并行拉起 —— SnowLuma 自己轮询 /proc 发现新 QQ 进程，
+#      不需要「等 QQ 装完模块再起 SL」的串行前置。
+#   2) 登录靠 QQ 自带的「启动时自动登录」，不用 xdotool 模拟点击。
 #   3) 登录成功后 unmap 隐藏窗口：可见时 Xvfb 占约 1% CPU，隐藏后实测 0 ticks/10s。
-#      有头特性不受影响 —— 窗口还在，只是不映射到屏幕。
-#   4) 心跳 state.json 由本脚本定期写，因为 QQ 是真 root 进程，proot 侧读不到
-#      它的 cmdline，插件只能靠这个文件判断状态。
+#   4) 心跳 state.json 由本脚本定期写：QQ 是真 root 进程，proot 侧读不到它的 cmdline。
+#
+# 心跳字段：at（unix 秒）、pids（逗号分隔）、uin、hooked、online。
+# 只有本脚本在写 state.json；停止时由 stop-qq.sh 删除它。
 
 LOG_DIR=${QQBOT_DIR:-/root/qqbot}/logs
 QQ_HOME=${QQ_HOME:-/opt/QQ}
@@ -29,10 +28,10 @@ write_state() {
   hooked=0
   grep -q "pipe connected" "$SL_LOG" 2>/dev/null && hooked=1
   online=0
-  grep -q "login detected\|OneBot.*listening" "$SL_LOG" 2>/dev/null && online=1
+  grep -q "login detected" "$SL_LOG" 2>/dev/null && online=1
   pids=$(pidof qq 2>/dev/null | tr ' ' ',')
   printf '{"at":%s,"pids":"%s","uin":"%s","hooked":%s,"online":%s}\n' \
-    "$(date +%s)" "$pids" "$uin" "$hooked" "$online" >"$STATE"
+    "$(date +%s)" "$pids" "$uin" "$hooked" "$online" >"$STATE.tmp" && mv "$STATE.tmp" "$STATE"
 }
 
 rm -f "$STATE"
@@ -67,7 +66,7 @@ QPD=$(pidof qq | awk '{print $1}')
 say "QQ 已起 pid=$QPD"
 
 # 立刻写一次心跳：写心跳的循环每 10 秒才跑一次，不先写的话
-# start-qq.sh 收尾统计会看到空的 state.json，日志显示 qq=0（其实已在跑）。
+# 插件收尾统计会看到空的 state.json（其实已在跑）。
 write_state 2>/dev/null || true
 
 # ---- 2) 等 hook 连通 ----
@@ -86,7 +85,7 @@ fi
 # ---- 3) 等登录完成，然后隐藏窗口 ----
 i=0
 while [ $i -lt 45 ]; do
-  if grep -q "login detected\|OneBot.*listening" "$SL_LOG" 2>/dev/null; then
+  if grep -q "login detected" "$SL_LOG" 2>/dev/null; then
     sleep 2
     for wid in $(/usr/bin/xdotool search --onlyvisible --name '^QQ$' 2>/dev/null); do
       /usr/bin/xdotool windowunmap "$wid" 2>/dev/null
